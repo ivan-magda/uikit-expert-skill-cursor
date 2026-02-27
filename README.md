@@ -7,6 +7,14 @@ A Cursor plugin that provides a UIKit expert skill for writing, reviewing, and i
 - **Skill** (`skills/uikit-expert/SKILL.md`) — workflow-driven guidance for building, reviewing, and improving UIKit features
 - **References** (`skills/uikit-expert/references/`) — 14 deep-dive documents covering lifecycle, Auto Layout, collection views, navigation, animation, memory management, concurrency, interop, and more
 
+## How it works
+
+`SKILL.md` acts as a decision tree. Based on what you're doing — reviewing code, improving existing views, or building something new — it routes the agent to the relevant reference documents. Each reference is self-contained with correct/incorrect Swift examples and a summary checklist.
+
+## Install
+
+Use `/add-plugin` in Cursor chat and search for **UIKit Expert**, or browse the [Cursor Marketplace](https://cursor.com/marketplace).
+
 ## Topics covered
 
 - View controller lifecycle (`viewIsAppearing`, child containment)
