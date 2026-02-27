@@ -1,0 +1,66 @@
+<svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 128 128"
+    role="img"
+    aria-labelledby="title desc"
+>
+  <title id="title">UIKit Expert Logo</title>
+  <desc id="desc">A blueprint-style icon with a centered view and glowing constraint lines radiating outward.</desc>
+
+  <defs>
+    <!-- Neon glow filter -->
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <!-- Stronger glow for the center view -->
+    <filter id="viewGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="128" height="128" rx="28" fill="#1C1C1E" />
+
+  <!-- Subtle grid (blueprint feel) -->
+  <line x1="64" y1="8" x2="64" y2="120" stroke="#2C2C2E" stroke-width="0.5" />
+  <line x1="8" y1="64" x2="120" y2="64" stroke="#2C2C2E" stroke-width="0.5" />
+  <line x1="36" y1="8" x2="36" y2="120" stroke="#2C2C2E" stroke-width="0.3" />
+  <line x1="92" y1="8" x2="92" y2="120" stroke="#2C2C2E" stroke-width="0.3" />
+  <line x1="8" y1="36" x2="120" y2="36" stroke="#2C2C2E" stroke-width="0.3" />
+  <line x1="8" y1="92" x2="120" y2="92" stroke="#2C2C2E" stroke-width="0.3" />
+
+  <!-- Outer view frame (parent view) -->
+  <rect x="22" y="28" width="84" height="72" rx="6" fill="none" stroke="#0A84FF" stroke-width="1.5" opacity="0.3" filter="url(#glow)" />
+
+  <!-- Center view (the main UIView) -->
+  <rect x="38" y="42" width="52" height="44" rx="8" fill="#0A84FF" fill-opacity="0.15" stroke="#0A84FF" stroke-width="2.5" filter="url(#viewGlow)" />
+
+  <!-- Constraint lines — LEFT -->
+  <line x1="38" y1="64" x2="12" y2="64" stroke="#0A84FF" stroke-width="2" stroke-dasharray="4 3" filter="url(#glow)" />
+  <circle cx="12" cy="64" r="3.5" fill="#0A84FF" filter="url(#glow)" />
+
+  <!-- Constraint lines — RIGHT -->
+  <line x1="90" y1="64" x2="116" y2="64" stroke="#0A84FF" stroke-width="2" stroke-dasharray="4 3" filter="url(#glow)" />
+  <circle cx="116" cy="64" r="3.5" fill="#0A84FF" filter="url(#glow)" />
+
+  <!-- Constraint lines — TOP -->
+  <line x1="64" y1="42" x2="64" y2="14" stroke="#0A84FF" stroke-width="2" stroke-dasharray="4 3" filter="url(#glow)" />
+  <circle cx="64" cy="14" r="3.5" fill="#0A84FF" filter="url(#glow)" />
+
+  <!-- Constraint lines — BOTTOM -->
+  <line x1="64" y1="86" x2="64" y2="114" stroke="#0A84FF" stroke-width="2" stroke-dasharray="4 3" filter="url(#glow)" />
+  <circle cx="64" cy="114" r="3.5" fill="#0A84FF" filter="url(#glow)" />
+
+  <!-- Inner label "UI" -->
+  <text x="64" y="70" text-anchor="middle" font-family="-apple-system, SF Pro Display, Helvetica Neue, sans-serif" font-size="22" font-weight="700" fill="#FFFFFF" letter-spacing="2">UI</text>
+</svg>

@@ -1,0 +1,13 @@
+{
+  "name": "uikit-expert",
+  "displayName": "UIKit Expert",
+  "version": "0.1.0",
+  "description": "Write, review, and improve UIKit code following best practices for view controller lifecycle, Auto Layout, collection views, navigation, animation, memory management, and modern iOS APIs.",
+  "author": {
+    "name": "Ivan Magda",
+    "email": "imagda15@gmail.com"
+  },
+  "license": "MIT",
+  "keywords": ["cursor", "plugin", "uikit", "ios", "swift", "apple"],
+  "logo": "assets/logo.svg"
+}

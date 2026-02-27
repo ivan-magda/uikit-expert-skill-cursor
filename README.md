@@ -1,34 +1,52 @@
-# Cursor plugin template
+# UIKit Expert — Cursor Plugin
 
-Build and publish Cursor Marketplace plugins from a single repo.
+A Cursor plugin that provides a UIKit expert skill for writing, reviewing, and improving UIKit code following Apple's best practices and modern iOS APIs (iOS 13–26+).
 
-Two starter plugins are included:
+## What's included
 
-- **starter-simple**: rules and skills only
-- **starter-advanced**: rules, skills, agents, commands, hooks, MCP, and scripts
+- **Skill** (`skills/uikit-expert/SKILL.md`) — workflow-driven guidance for building, reviewing, and improving UIKit features
+- **References** (`skills/uikit-expert/references/`) — 14 deep-dive documents covering lifecycle, Auto Layout, collection views, navigation, animation, memory management, concurrency, interop, and more
 
-## Getting started
+## Topics covered
 
-[Use this template](https://github.com/cursor/plugin-template/generate) to create a new repository, then customize:
+- View controller lifecycle (`viewIsAppearing`, child containment)
+- Auto Layout (batch activation, constraint churn, animation)
+- Modern collection views (diffable data sources, compositional layout, CellRegistration)
+- Cell configuration (`UIContentConfiguration`, `configurationUpdateHandler`)
+- List scroll performance (prefetching, `reconfigureItems`, cell reuse)
+- Navigation (bar appearance 4-slot pattern, concurrent transitions)
+- Animation (UIView.animate, PropertyAnimator, CAAnimation, springs)
+- Memory management (retain cycles, `[weak self]`, Timer/CADisplayLink traps)
+- Concurrency (`@MainActor`, Task lifecycle, Swift 6 migration)
+- UIKit–SwiftUI interop (UIHostingController, UIViewRepresentable, UIHostingConfiguration)
+- Image loading (downsampling, cell reuse race condition)
+- Keyboard handling (`UIKeyboardLayoutGuide`)
+- Adaptive appearance (trait changes, Dynamic Type, dark mode, VoiceOver)
+- Modern APIs (Observation, `updateProperties()`, `.flushUpdates`, Liquid Glass)
 
-1. `.cursor-plugin/marketplace.json`: set marketplace `name`, `owner`, and `metadata`.
-2. `plugins/*/.cursor-plugin/plugin.json`: set `name` (lowercase kebab-case), `displayName`, `author`, `description`, `keywords`, `license`, and `version`.
-3. Replace placeholder rules, skills, agents, commands, hooks, scripts, and logos.
+## Plugin structure
 
-To add more plugins, see `docs/add-a-plugin.md`.
-
-## Single plugin vs multi-plugin
-
-This template defaults to **multi-plugin** (multiple plugins in one repo).
-
-For a **single plugin**, move your plugin folder contents to the repository root, keep one `.cursor-plugin/plugin.json`, and remove `.cursor-plugin/marketplace.json`.
-
-## Submission checklist
-
-- Each plugin has a valid `.cursor-plugin/plugin.json`.
-- Plugin names are unique, lowercase, and kebab-case.
-- `.cursor-plugin/marketplace.json` entries map to real plugin folders.
-- All frontmatter metadata is present in rule, skill, agent, and command files.
-- Logos are committed and referenced with relative paths.
-- `node scripts/validate-template.mjs` passes.
-- Repository link is ready for submission to the Cursor team (Slack or `kniparko@anysphere.com`).
+```
+.cursor-plugin/
+  plugin.json
+skills/
+  uikit-expert/
+    SKILL.md
+    references/
+      view-controller-lifecycle.md
+      auto-layout.md
+      modern-collection-views.md
+      cell-configuration.md
+      list-performance.md
+      navigation-patterns.md
+      animation-patterns.md
+      memory-management.md
+      concurrency-main-thread.md
+      uikit-swiftui-interop.md
+      image-loading.md
+      keyboard-scroll.md
+      adaptive-appearance.md
+      modern-uikit-apis.md
+assets/
+  logo.svg
+```
