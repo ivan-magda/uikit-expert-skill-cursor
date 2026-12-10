@@ -1,0 +1,47 @@
+name: Sync skill
+
+# Copies the uikit-expert skill from ivan-magda/uikit-expert-skill, the source of truth,
+# into skills/uikit-expert/ and bumps the plugin's patch version when anything changed.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-skill
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check out uikit-expert-skill
+        uses: actions/checkout@v7
+        with:
+          repository: ivan-magda/uikit-expert-skill
+          path: upstream
+
+      - name: Copy the skill
+        run: |
+          rsync -a --delete --exclude .tessl-plugin upstream/uikit-expert/ skills/uikit-expert/
+          echo "UPSTREAM_SHA=$(git -C upstream rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Commit changes
+        run: |
+          if [ -z "$(git status --porcelain -- skills)" ]; then
+            echo "Already in sync with uikit-expert-skill@$UPSTREAM_SHA"
+            exit 0
+          fi
+          old=$(jq -r .version .cursor-plugin/plugin.json)
+          new="${old%.*}.$(( ${old##*.} + 1 ))"
+          sed -i "s/\"version\": \"$old\"/\"version\": \"$new\"/" .cursor-plugin/plugin.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add skills .cursor-plugin/plugin.json
+          git commit -m "Sync skill from uikit-expert-skill@$UPSTREAM_SHA"
+          git push
