@@ -1,6 +1,6 @@
 # UIKit Expert
 
-A Cursor plugin that helps you write, review, and improve UIKit code following Apple's documented best practices and modern iOS APIs (iOS 13–26+).
+A Cursor plugin that helps you write, review, and improve UIKit code following Apple's documented best practices and modern iOS APIs (iOS 13–27).
 
 ## Table of Contents
 
