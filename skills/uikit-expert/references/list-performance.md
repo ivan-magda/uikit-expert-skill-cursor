@@ -53,6 +53,8 @@ func collectionView(_ collectionView: UICollectionView,
 
 Starting with **iOS 15**, simply building with the SDK enables **automatic cell prefetching** — the system detects spare time between commits and pre-creates upcoming cells. This gave apps roughly **2× more time** to prepare each cell with zero code changes (WWDC 2021, session 10252).
 
+**iOS 27: when the system prefers less work.** `traitCollection.systemPrefersReducedResourceUsage` (or `UIApplication.shared.systemPrefersReducedResourceUsage` outside a trait environment) is `true` when the system wants apps to scale back resource-intensive work. When it's `true`, consider prefetching less, loading lower-resolution images, or pausing non-essential effects. Apple advises against starting expensive work in response to the value changing.
+
 ---
 
 ## 2. Swift Concurrency and the stable-ID task dictionary
@@ -82,7 +84,9 @@ final class ImagePrefetchController<ItemID: Hashable & Sendable> {
                     tasks[item.id] = nil          // Clean up handle
                     return prepared
                 } catch {
-                    tasks[item.id] = nil
+                    // A cancelled task's handle was already removed by cancelPrefetching.
+                    // Clearing it here could erase a newer task stored under the same ID.
+                    if !Task.isCancelled { tasks[item.id] = nil }
                     return nil
                 }
             }
@@ -98,8 +102,11 @@ final class ImagePrefetchController<ItemID: Hashable & Sendable> {
 
     func cachedImage(for id: ItemID) -> UIImage? { cache[id] }
 
-    func image(for id: ItemID) async -> UIImage? {
+    /// Returns the cached image, joins an in-flight prefetch, or starts the load on demand.
+    /// Prefetch is not called for every cell, so the cell path must be able to start the work.
+    func image(for id: ItemID, url: URL) async -> UIImage? {
         if let cached = cache[id] { return cached }
+        if tasks[id] == nil { startPrefetching(for: [(id: id, url: url)]) }
         return await tasks[id]?.value
     }
 }
@@ -185,7 +192,7 @@ final class ImageCell: UICollectionViewCell {
 
         // Slow path: async load with identity verification
         loadTask = Task { [weak self] in
-            let image = await prefetcher.image(for: item.id)
+            let image = await prefetcher.image(for: item.id, url: item.imageURL)
             // (c) Verify cell still represents the same item
             guard self?.representedID == item.id else { return }
             self?.imageView.image = image

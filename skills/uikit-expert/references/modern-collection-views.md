@@ -6,7 +6,7 @@ The UIKit Collection View stack underwent a radical modernization between iOS 13
 
 ## 1. Diffable data source identity: use the model ID, never the full struct
 
-The diffable data source algorithm tracks items across snapshots by **identity**—determined by `Hashable` and `Equatable` conformance. Apple's explicit recommendation (WWDC 2021 session 10252, official sample code) is to populate snapshots with **stable identifiers** (e.g., `UUID`, database primary key), not full model objects.
+The diffable data source algorithm tracks items across snapshots by **identity**—determined by `Hashable` and `Equatable` conformance. Apple's explicit recommendation (WWDC 2021 session 10252, official sample code) is to populate snapshots with **stable identifiers** (e.g., `UUID`, database primary key), not full model objects. In Swift, the current SDK also requires both identifier types to be `Sendable` — the class is declared with `SectionIdentifierType: Hashable & Sendable` and `ItemIdentifierType: Hashable & Sendable`. `UUID`, `String`, and `Int` are `Sendable`, and Swift infers `Sendable` for non-public structs and enums whose stored values are all `Sendable`; use value identifiers rather than adding `@unchecked Sendable` to model classes to satisfy the constraint.
 
 When a snapshot stores the full struct with synthesized `Hashable`, changing *any* property makes the diff engine interpret the update as a delete-then-insert of a new item. The collection view **loses selection state, running animations, and cell caches**.
 
@@ -22,11 +22,14 @@ struct Recipe: Identifiable {
 // Item identifier is Recipe.ID (UUID), not Recipe
 var dataSource: UICollectionViewDiffableDataSource<Section, Recipe.ID>!
 
+// Capture the registration, not `self`: the data source is stored on `self`,
+// so a provider that captures `self` strongly creates a retain cycle.
+let registration = cellRegistration
 dataSource = .init(collectionView: collectionView) {
     collectionView, indexPath, recipeID -> UICollectionViewCell? in
     let recipe = RecipeStore.shared.recipe(for: recipeID)
     return collectionView.dequeueConfiguredReusableCell(
-        using: self.cellRegistration, for: indexPath, item: recipe
+        using: registration, for: indexPath, item: recipe
     )
 }
 
@@ -86,7 +89,7 @@ The crash message `BUG_IN_CLIENT_OF_DIFFABLE_DATA_SOURCE__DUPLICATE_ITEM_IDENTIF
 - **Duplicate models in source data.** Deduplicate before building the snapshot: `let unique = Array(Dictionary(grouping: items, by: \.id).compactMap(\.value.first))`
 - **Enum cases without distinguishing associated values.** `case loading` can appear only once. Fix: `case loading(UUID)` so each placeholder is unique.
 - **Incorrect Hashable** causing unrelated items to hash-collide into equality.
-- **Race conditions** applying snapshots from both main and background queues simultaneously—the internal state becomes inconsistent. Always apply from **one queue consistently** (prefer main).
+- **Race conditions** applying snapshots from both main and background queues simultaneously—the internal state becomes inconsistent. Always apply from **one queue consistently** — in Swift, the main actor (see the thread safety rule below).
 
 ```swift
 // ❌ Crash: enum case used as placeholder without unique identity
@@ -170,15 +173,17 @@ func switchCellType(for itemID: Recipe.ID) {
 
 ### Thread safety rule
 
-`apply()` can be called from a background thread, but you **must always use the same queue**. Mixing main-queue and background-queue applies causes internal state corruption and assertion failures. The safest pattern is to always dispatch to `DispatchQueue.main` or use Swift concurrency's `@MainActor`.
+In Swift, `UICollectionViewDiffableDataSource` and its `apply` methods are declared `@MainActor @preconcurrency`: **apply snapshots on the main actor**. Under Swift 6 strict concurrency checking, calling `apply` from a nonisolated context is a compile-time error, and awaiting it from a background task runs it on the main actor anyway — so don't add `nonisolated` or `@unchecked Sendable` workarounds to force a background apply.
+
+Apple's documentation still says `apply` can be called from a background queue as long as you **always use the same queue**. That rule comes from the Objective-C API and applies only to code outside Swift's concurrency checking. Either way, never mix queues: mixing main-queue and background-queue applies causes internal state corruption and assertion failures.
 
 ---
 
-## 3. Compositional layout: section providers, caching, and orthogonal scrolling
+## 3. Compositional layout: section providers and orthogonal scrolling
 
 ### The section provider pattern
 
-`UICollectionViewCompositionalLayout(sectionProvider:)` accepts a closure called for **each section** whenever layout is needed (including on rotation and trait changes). This is the recommended approach for multi-section layouts.
+`UICollectionViewCompositionalLayout(sectionProvider:)` accepts a closure called for **each section** whenever layout is needed (including on rotation and trait changes). This is the recommended approach for multi-section layouts. In iOS 27 and later, UIKit also tracks `@Observable` properties the provider reads: when one changes, the layout invalidates and the provider runs again. Below iOS 27, invalidate the layout yourself when a model the provider depends on changes.
 
 ```swift
 // ✅ Section-provider with environment-adaptive columns
@@ -206,31 +211,9 @@ func createLayout() -> UICollectionViewLayout {
 }
 ```
 
-### Layout section caching for scroll performance
+### Do not cache sections by index
 
-The section provider closure can fire multiple times per layout pass. For complex sections with many nested groups and supplementary items, **cache `NSCollectionLayoutSection` objects** and invalidate only when data structure changes.
-
-```swift
-// ✅ Cache sections to avoid repeated object allocation
-private var sectionLayoutCache: [Int: NSCollectionLayoutSection] = [:]
-
-func createLayout() -> UICollectionViewLayout {
-    UICollectionViewCompositionalLayout { [weak self] sectionIndex, env in
-        if let cached = self?.sectionLayoutCache[sectionIndex] {
-            return cached
-        }
-        let section = self?.buildSection(at: sectionIndex, environment: env)
-        self?.sectionLayoutCache[sectionIndex] = section
-        return section
-    }
-}
-
-// Invalidate on data changes that alter section structure
-func dataDidChange() {
-    sectionLayoutCache.removeAll()
-    collectionView.collectionViewLayout.invalidateLayout()
-}
-```
+UIKit re-invokes the section provider when the layout environment changes — rotation, window resize, size class, Dynamic Type. That is what makes the environment-adaptive sections above work. A cache keyed only by `sectionIndex` returns the section built for the previous container width or traits, so the layout goes stale after a rotation. Keep the provider cheap instead (build sections from small helper functions, avoid data lookups beyond the section identifier); if profiling ever justifies caching, the key must include every environment input the section depends on. The same goes for model values: if the section depends on an `@Observable` property, read it inside the provider on every call (so iOS 27 observation tracking re-runs the provider when it changes) and include it in the cache key — otherwise the re-run returns the stale cached section.
 
 ### Orthogonal scrolling and `visibleItemsInvalidationHandler`
 
@@ -354,7 +337,7 @@ private lazy var headerReg = UICollectionView.SupplementaryRegistration<HeaderVi
     elementKind: "section-header"
 ) { [weak self] headerView, _, indexPath in
     let section = self?.dataSource.snapshot().sectionIdentifiers[indexPath.section]
-    var config = UIListContentConfiguration.groupedHeader()
+    var config = UIListContentConfiguration.header()   // iOS 18+; `.groupedHeader()` on iOS 14–17 (deprecated in 18)
     config.text = section?.title
     headerView.contentConfiguration = config
 }
@@ -387,20 +370,22 @@ Swipe actions are set on the **layout configuration**, not on a delegate method:
 // ✅ Correct: configure swipe actions on the layout, not a delegate method
 var config = UICollectionLayoutListConfiguration(appearance: .plain)
 
-config.trailingSwipeActionsConfigurationProvider = { indexPath in
+// The layout retains these providers, and `self` retains the layout through
+// the collection view — capture `self` weakly to avoid a retain cycle.
+config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
     let delete = UIContextualAction(style: .destructive, title: "Delete") {
         _, _, completion in
-        self.deleteItem(at: indexPath)
+        self?.deleteItem(at: indexPath)
         completion(true)
     }
     delete.image = UIImage(systemName: "trash")
     return UISwipeActionsConfiguration(actions: [delete])
 }
 
-config.leadingSwipeActionsConfigurationProvider = { indexPath in
+config.leadingSwipeActionsConfigurationProvider = { [weak self] indexPath in
     let pin = UIContextualAction(style: .normal, title: "Pin") {
         _, _, completion in
-        self.pinItem(at: indexPath)
+        self?.pinItem(at: indexPath)
         completion(true)
     }
     pin.backgroundColor = .systemOrange
@@ -421,8 +406,8 @@ cell.accessories = [
     .reorder(displayed: .whenEditing),                // drag handle
     .detail(displayed: .whenNotEditing, actionHandler: { /* info tap */ }),
     .multiselect(displayed: .whenEditing),            // circular checkbox
-    .outline(displayed: .always,                      // expand/collapse
-             options: .init(style: .header)),
+    .outlineDisclosure(displayed: .always,            // expand/collapse
+                       options: .init(style: .header)),
     .label(text: "99+")                               // trailing badge label
 ]
 ```
@@ -621,7 +606,7 @@ cell.backgroundColor = .systemBackground
 cell.selectedBackgroundView = selectedView
 
 // After — use UIBackgroundConfiguration exclusively
-var bg = UIBackgroundConfiguration.listGroupedCell()
+var bg = UIBackgroundConfiguration.listCell()   // iOS 18+; `.listGroupedCell()` on iOS 14–17 (deprecated in 18)
 bg.backgroundColor = .systemBackground
 cell.backgroundConfiguration = bg
 ```
@@ -644,7 +629,7 @@ cell.backgroundConfiguration = bg
 
 ### What you gain by migrating
 
-UICollectionView with list layout gives you everything UITableView offers **plus** the ability to mix list sections with grid and carousel sections in the same view, orthogonal scrolling, per-section layout customization, `NSDiffableDataSourceSectionSnapshot` for expandable/collapsible outlines, multi-column iPad sidebar support via `.sidebar` appearance, and a richer cell accessories system with functional accessories like `.outline()` and `.multiselect()`. The **content configuration system** (`UIListContentConfiguration`, `UIBackgroundConfiguration`) works identically in both UITableView and UICollectionView cells, making the migration of cell content straightforward.
+UICollectionView with list layout gives you everything UITableView offers **plus** the ability to mix list sections with grid and carousel sections in the same view, orthogonal scrolling, per-section layout customization, `NSDiffableDataSourceSectionSnapshot` for expandable/collapsible outlines, multi-column iPad sidebar support via `.sidebar` appearance, and a richer cell accessories system with functional accessories like `.outlineDisclosure()` and `.multiselect()`. The **content configuration system** (`UIListContentConfiguration`, `UIBackgroundConfiguration`) works identically in both UITableView and UICollectionView cells, making the migration of cell content straightforward.
 
 ## Conclusion
 
@@ -661,6 +646,6 @@ The modern UIKit collection view stack is built on four interlocking pillars. **
 - [ ] `applySnapshotUsingReloadData` used for initial population to bypass diff computation
 - [ ] `UICollectionView.CellRegistration` used — no string-based `register` / `dequeueReusableCell`
 - [ ] `UICollectionViewCompositionalLayout` used for non-trivial layouts — not `FlowLayout`
-- [ ] Section providers cache `NSCollectionLayoutSection` objects where possible
+- [ ] Section provider adapts to `environment`; no section cache keyed only by section index
 - [ ] Self-sizing cells use `.estimated()` on both item AND group for the self-sizing axis
 - [ ] Self-sizing cells have unambiguous top-to-bottom constraint chain in `contentView`

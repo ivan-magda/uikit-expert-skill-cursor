@@ -210,7 +210,15 @@ iOS 13 introduced `UINavigationBarAppearance` with four slots resolved on two ax
 | **Standard height** | `scrollEdgeAppearance` | `standardAppearance` |
 | **Compact height** | `compactScrollEdgeAppearance` (iOS 15+) | `compactAppearance` |
 
-When a slot is `nil`, UIKit falls back: `scrollEdgeAppearance → standardAppearance` with a **transparent background**; `compactAppearance → standardAppearance`; `compactScrollEdgeAppearance → compactAppearance` with transparent background. Critically, **views without a scroll view always use `scrollEdgeAppearance`** because they are perpetually "at the edge."
+When a slot is `nil`, UIKit falls back to the next most relevant appearance, checking the top `navigationItem` before the bar at each step (fallback order documented in `UINavigationBar.h`):
+
+- **At scroll edge:** `scrollEdgeAppearance → standardAppearance`. If both the top item's and the bar's `scrollEdgeAppearance` are `nil`, the bar uses `standardAppearance` with a **transparent background**.
+- **Compact height:** `compactAppearance → standardAppearance`.
+- **Compact height at scroll edge:** `compactScrollEdgeAppearance → scrollEdgeAppearance → compactAppearance → standardAppearance` — the regular scroll-edge appearance wins over the compact one.
+
+Critically, **views without a scroll view always use `scrollEdgeAppearance`** because they are perpetually "at the edge."
+
+**When this applies.** The four-slot recipe is for apps that customize bar appearance — iOS 15–18 targets, or a deliberate brand style on any version. Starting in iOS 26, Apple recommends reducing custom backgrounds and letting the system determine the navigation bar background (TN3106; see Section 7). Don't add a custom appearance on iOS 26+ just to fill all four slots.
 
 ```swift
 // ✅ CORRECT: Configure all four slots globally
@@ -253,6 +261,11 @@ class ProfileViewController: UIViewController {
         navigationItem.standardAppearance = appearance
         navigationItem.scrollEdgeAppearance = appearance
         navigationItem.compactAppearance = appearance
+        // A nil item slot inherits the bar's slot — set all four, or compact
+        // height at the scroll edge shows the global opaque appearance
+        if #available(iOS 15.0, *) {
+            navigationItem.compactScrollEdgeAppearance = appearance
+        }
     }
 }
 ```
@@ -476,11 +489,13 @@ extension ParentViewController: UIAdaptivePresentationControllerDelegate {
     func presentationControllerDidAttemptToDismiss(
         _ pc: UIPresentationController) {
         let alert = UIAlertController(
-            title: "Unsaved Changes", message: "Discard?", preferredStyle: .actionSheet)
+            title: "Unsaved Changes", message: "Discard?", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Discard", style: .destructive) { _ in
             pc.presentedViewController.dismiss(animated: true)
         })
         alert.addAction(UIAlertAction(title: "Keep Editing", style: .cancel))
+        // A swipe triggers this confirmation, so there's no button to anchor an
+        // action sheet to (iPad requires one). An alert needs no anchor.
         pc.presentedViewController.present(alert, animated: true)
     }
 
@@ -552,7 +567,7 @@ if #available(iOS 26, *) {
 }
 ```
 
-Apple's updated guidance in TN3106: *"Starting in iOS 26, reduce your use of custom backgrounds in navigation elements. Prefer to remove custom effects and let the system determine the navigation bar background appearance."* To temporarily opt out of Liquid Glass entirely, set `UIDesignRequiresCompatibility = YES` in Info.plist (supported only as a transitional measure).
+Apple's updated guidance in TN3106: *"Starting in iOS 26, reduce your use of custom backgrounds in navigation elements. Prefer to remove custom effects and let the system determine the navigation bar background appearance."* To temporarily opt out of Liquid Glass entirely, set `UIDesignRequiresCompatibility = YES` in Info.plist (supported only as a transitional measure). Apple's documentation says the system ignores this key when you build for iOS 27 or later, so don't rely on it once you build with Xcode 27.
 
 Transitions in iOS 26 are now **fluid and interruptible** — users can interact with content during animations, swipe back immediately after a wrong tap, or tap back multiple times rapidly without crashes. This reduces (but does not eliminate) the need for the `SafeNavigationController` pattern described in Section 2.
 
@@ -632,26 +647,79 @@ The accessory exposes its current state via the `tabAccessoryEnvironment` trait 
 
 ### Migration checklist for iOS 26
 
-Adopting the new floating tab bar requires five steps: (1) recompile with Xcode 26 for automatic Liquid Glass; (2) remove custom `UITabBarAppearance` and `backgroundColor` overrides behind `#available(iOS 26, *)` checks; (3) ensure scroll views extend to the bottom of the screen so the glass effect renders correctly; (4) migrate from `viewControllers` to the `UITab` API (iOS 18+) for sidebar support; (5) replace custom floating toolbars above the tab bar with `UITabAccessory`. Set `UIDesignRequiresCompatibility = YES` as a temporary escape hatch if your app is severely broken.
+Adopting the new floating tab bar requires five steps: (1) recompile with Xcode 26 for automatic Liquid Glass; (2) remove custom `UITabBarAppearance` and `backgroundColor` overrides behind `#available(iOS 26, *)` checks; (3) ensure scroll views extend to the bottom of the screen so the glass effect renders correctly; (4) migrate from `viewControllers` to the `UITab` API (iOS 18+) for sidebar support; (5) replace custom floating toolbars above the tab bar with `UITabAccessory`. Set `UIDesignRequiresCompatibility = YES` as a temporary escape hatch if your app is severely broken — don't rely on it once you build for iOS 27, when the system ignores the key.
+
+---
+
+## 9. iOS 27 navigation changes
+
+### Navigation bar minimization
+
+Navigation bars can slide away as people scroll, and by default they minimize in conditions the system chooses. iOS 27 adds `UINavigationItem.navigationBarMinimization`, a `UIBarMinimization` value with three settings:
+
+```swift
+// ✅ iOS 27+: minimize this screen's navigation bar on scroll
+if #available(iOS 27, *) {
+    navigationItem.navigationBarMinimization.minimizationBehavior = .onScrollDown  // .automatic, .never, .onScrollDown, .onScrollUp
+    navigationItem.navigationBarMinimization.restorationBehavior = .atScrollEdge   // .automatic, .atScrollEdge
+    // Only if you handle safe-area insets yourself — otherwise content jumps:
+    navigationItem.navigationBarMinimization.safeAreaAdjustment = .disabled       // .automatic, .enabled, .disabled
+}
+```
+
+Early iOS 27 betas had `navigationItem.barMinimizeBehavior` and `barMinimizationSafeAreaAdjustment`, and the original WWDC26 session code spelled the first one `barMinimizationBehavior`. The release SDK replaces them with `navigationBarMinimization` — don't generate the early names. The tab bar's `tabBarMinimizeBehavior` (iOS 26) is unchanged.
+
+### Tabs and the iPhone sidebar
+
+- **Prominent tab.** `UITabBarController.prominentTabIdentifier` (iOS 27) makes any tab prominent; the prominent tab stays visible when the tab bar collapses during scrolling. When it's `nil`, a `UISearchTab` that activates search automatically can still receive the prominent treatment.
+- **Sidebar on iPhone.** iPhone apps can opt into the sidebar with `tabBarController.sidebar.preferredPlacement = .sidebar` (iOS 27). The controller must be in sidebar mode: the default `.automatic` mode resolves to `.tabSidebar` only when at least one tab is a `UITabGroup`, so with a flat list of tabs also set `tabBarController.mode = .tabSidebar`. Unlike iPad, people can't switch between sidebar and tab bar in the UI; the system shows the sidebar only when there's room, for example in a regular horizontal size class. Check `sidebar.isAvailable` and, when it's `false`, make the destinations nested in tab groups reachable another way.
+- **Batch tab updates.** `UITabBarController.performBatchUpdates(_:)` (iOS 27) animates several tab changes as one update, so people don't see intermediate states.
+
+### Search, scroll edges, and other details
+
+- **Inline scope bar.** In apps built with the iOS 27 SDK, a `UISearchController` that uses center search-bar placement shows its scope bar on the same row as the search field, inside the navigation bar when the field is hosted there. Re-check layouts with long scope titles.
+- **Scroll edge effect.** In iOS 27, the `.automatic` style of a scroll view's edge effect (`scrollView.topEdgeEffect.style`) no longer switches between `.soft` and `.hard`; it has its own visuals. A hard-coded `.soft` no longer matches the system default — remove explicit styles unless the design needs them.
+- **Title alignment.** `UINavigationItem.titleAlignment` (iOS 27.2) overrides the system's title alignment (`.automatic`, `.leading`, `.center`); custom title views can read the resolved value from `traitCollection.navigationTitleAlignment`.
+- **Bar item priority.** `UIBarButtonItem.visibilityPriority` (iOS 27): items with a higher priority stay visible longer when the bar runs out of space.
+- **Sheet placement.** `UISheetPresentationController.preferredPlacement` (iOS 27) sets where a sheet appears; it's ignored when `sourceView` is set.
+
+### iPhone Duo and vertical bars (iOS 27.1)
+
+On iPhone Duo, an app built with the iOS 27.1 SDK extends to the screen edge, and its standard navigation and toolbar buttons can lay out vertically under the status bar — on the outer display and on the inner display in landscape; the inner display in portrait keeps horizontal bars. This happens without any new API calls. Check that every action stays reachable, and gate these iOS 27.1 APIs with `#available(iOS 27.1, *)`:
+
+- **`UIBarButtonItem.axisBehavior`** — `.automatic`, `.horizontalOnly`, or `.verticalPreferred`. A `.horizontalOnly` item isn't shown at all when no horizontal bar is present, so give essential actions another route. UIKit keeps custom views horizontal by default; set `.verticalPreferred` when a custom view also works in a vertical bar.
+- **`UIViewController.preferredVerticalBarBehavior`** — override it to return `.disabled` when horizontal bars suit the screen's content better (default `.automatic`). Containers forward the choice with `childForPreferredVerticalBarBehavior`; call `setNeedsUpdateOfVerticalBarConfiguration()` after it changes.
+- **`UINavigationItem.verticalBarCompressionBehavior`** — `.automatic`, `.prefersBarItems`, or `.prefersTabBar`: which items compress first when the tab bar and bar items share the vertical bar.
+
+### iOS 26.x details that are easy to miss
+
+- On iPhone, `searchController.searchBar.searchTextField` might not return the same instance each time (iOS 26 release notes). Use `UISearchBar` / `UISearchController` API instead of caching or customizing the text field; if no equivalent exists, set `navigationItem.searchBarPlacementAllowsToolbarIntegration = false`.
+- In the iOS 26 design, an action sheet without a source is centered on iPhone. Set `popoverPresentationController?.sourceItem` (or `sourceView`) to anchor it to the control that triggered it.
+- `UIPresentationController.backgroundEffect` (iOS 26.1) customizes a presentation's background; `nil` keeps the system default. Prefer the default unless the design needs a different effect.
+- `UITab.selectedImage` and `UITabGroup.isCollapsedByDefault` (iOS 26.1), and `UISearchTab.identifier` (iOS 26.4).
 
 ---
 
 ## Conclusion
 
-The most impactful patterns in this guide address problems that are invisible during development but catastrophic in production. **`setViewControllers` eliminates an entire class of deep-link crashes** that sequential push calls introduce. The **`SafeNavigationController` queuing pattern** prevents the "Can't add self as subview" crash that affects every app with rapid navigation. Setting **all four appearance slots** on `UINavigationBarAppearance` — especially `scrollEdgeAppearance` — fixes the transparent-bar regression that has plagued apps since iOS 15.
+The most impactful patterns in this guide address problems that are invisible during development but catastrophic in production. **`setViewControllers` eliminates an entire class of deep-link crashes** that sequential push calls introduce. The **`SafeNavigationController` queuing pattern** prevents the "Can't add self as subview" crash that affects every app with rapid navigation. When you customize the bar, setting **all four appearance slots** on `UINavigationBarAppearance` — especially `scrollEdgeAppearance` — fixes the transparent-bar regression that has plagued apps since iOS 15.
 
 For iOS 26, the most critical adaptation is handling the new `interactiveContentPopGestureRecognizer`. Apps with custom pan gestures (maps, carousels, drawers) will see gesture conflicts on day one unless they add `require(toFail:)` relationships. The Liquid Glass design rewards apps that *remove* customization rather than add it — the fewer appearance overrides you apply, the better iOS 26 navigation looks and behaves. Transition toward per-VC configuration via `navigationItem` properties and away from global bar-level mutations, and your navigation stack will be robust across the full iOS 15–26 range.
 ---
 
 ## Summary Checklist
 
-- [ ] All 4 `UINavigationBarAppearance` slots configured (standard, scrollEdge, compact, compactScrollEdge)
+- [ ] Custom bar appearance configures all 4 `UINavigationBarAppearance` slots (standard, scrollEdge, compact, compactScrollEdge); on iOS 26+, the system appearance is preferred
 - [ ] Appearance set on `navigationItem` (per-VC, in `viewDidLoad`) — not on `navigationBar` in `viewWillAppear`
-- [ ] `scrollEdgeAppearance` explicitly set — not left `nil` (causes transparent bar on iOS 15+)
+- [ ] With a custom appearance, `scrollEdgeAppearance` set on the top item or the bar — when both are `nil`, the bar turns transparent at the scroll edge on iOS 15+
 - [ ] Concurrent transition guard: check `transitionCoordinator` before push/pop, chain via completion
 - [ ] `setViewControllers(_:animated:)` used for deep links — not sequential push calls
 - [ ] `prefersLargeTitles` set once on the bar; `largeTitleDisplayMode` set per VC in `viewDidLoad`
 - [ ] Back button customization: `backBarButtonItem` set on the pushing VC, not the displayed VC
 - [ ] Scroll view for large-title collapse pins to `view.topAnchor`, not `safeAreaLayoutGuide.topAnchor`
-- [ ] `UITabBarAppearance` sets `scrollEdgeAppearance` to prevent transparent tab bar on iOS 15+
+- [ ] Custom `UITabBarAppearance` sets `scrollEdgeAppearance` to prevent transparent tab bar on iOS 15–18; on iOS 26, custom tab bar appearance removed
 - [ ] iOS 26: custom pan gestures add `require(toFail:)` for `interactiveContentPopGestureRecognizer`
+- [ ] iOS 27: navigation bar minimization uses `navigationItem.navigationBarMinimization` — not the early `barMinimizeBehavior` / `barMinimizationBehavior` names
+- [ ] iOS 27 SDK: no reliance on `UIDesignRequiresCompatibility` (ignored); no hard-coded `.soft` scroll edge effect meant to match the default
+- [ ] iPhone sidebar (`sidebar.preferredPlacement = .sidebar`): destinations stay reachable when `sidebar.isAvailable` is `false`
+- [ ] Action sheets on iPhone have a `sourceItem`/`sourceView` when they should point at their trigger

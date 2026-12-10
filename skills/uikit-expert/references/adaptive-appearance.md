@@ -42,15 +42,19 @@ registerForTraitChanges(
 )
 ```
 
-❌ **Incorrect — using `[weak self]` and the deprecated callback:**
+⚠️ **Unnecessary — `[weak self]` in the handler** (harmless, but the parameter already gives you the object):
 
 ```swift
-// ❌ Don't use [weak self] — the first parameter IS the object, not a capture
+// The first parameter IS the object, so there is nothing to capture
 registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (vc: Self, _) in
-    self?.updateLayout()   // Unnecessary indirection
+    self?.updateLayout()   // Works, but use the parameter instead
 }
+```
 
-// ❌ Deprecated in iOS 17 — fires for ALL trait changes, wasting work
+❌ **Deprecated when the deployment target is iOS 17 or later:**
+
+```swift
+// Deprecated in iOS 17 — fires for ALL trait changes, wasting work
 override func traitCollectionDidChange(_ prev: UITraitCollection?) {
     super.traitCollectionDidChange(prev)
     if prev?.horizontalSizeClass != traitCollection.horizontalSizeClass {
@@ -58,6 +62,30 @@ override func traitCollectionDidChange(_ prev: UITraitCollection?) {
     }
 }
 ```
+
+✅ **Deployment target below iOS 17 — gate the registration and keep the callback as the fallback:**
+
+```swift
+override func viewDidLoad() {
+    super.viewDidLoad()
+    if #available(iOS 17, *) {
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) {
+            (self: Self, _: UITraitCollection) in
+            self.updateLayout()
+        }
+    }
+}
+
+override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    if #available(iOS 17, *) { return }   // Handled by the registration above
+    if previousTraitCollection?.horizontalSizeClass != traitCollection.horizontalSizeClass {
+        updateLayout()
+    }
+}
+```
+
+`registerForTraitChanges` does not exist before iOS 17, so calling it unguarded does not compile for an older deployment target. On those targets `traitCollectionDidChange` is not deprecated and is the correct API.
 
 ### Why `[weak self]` is not needed
 
@@ -176,6 +204,8 @@ if view.traitOverrides.contains(ContainedInSettingsTrait.self) {
 
 Overrides flow **parent → child**. A child's own `traitOverrides` are applied on top of inherited values. In iOS 17's unified hierarchy, the chain is: Window Scene → Window → Root VC → Root View → Subviews → Child VC → Child View.
 
+**Presented view controllers (iOS 27 SDK).** In apps built with the iOS 27 SDK, a presented view controller inherits its traits by walking up its view's superview chain, through the intermediate views of the presentation, instead of jumping directly to the presentation controller. A custom `UIPresentationController` that overrides or injects `traitCollection` may no longer affect the presented controller. Set overrides where the presented view actually inherits them, for example on `presentedViewController.traitOverrides`, and re-test dark mode and size classes in custom presentations.
+
 ### Bridging to SwiftUI with `UITraitBridgedEnvironmentKey`
 
 A bridged trait flows **bidirectionally** between UIKit's trait collection and SwiftUI's `@Environment`. Three pieces are needed:
@@ -215,7 +245,8 @@ Size classes abstract away specific point dimensions into two buckets — **Comp
 
 | Configuration | Width | Height |
 |---|---|---|
-| **iPhone — portrait** (all models) | C | R |
+| **iPhone — portrait** (all models; iPhone Duo outer display) | C | R |
+| **iPhone Duo — inner display** (open) | R | R |
 | **iPhone — landscape** (standard & Pro) | C | C |
 | **iPhone — landscape** (Plus / Max / Air, ≥ 414 pt width) | R | C |
 | **iPad — full screen portrait** (all models) | R | R |
@@ -231,7 +262,28 @@ Key observations worth highlighting:
 
 The **½–½ landscape split on 12.9″ and 13″ iPads** is unique: both apps receive **Regular width**. On every other iPad, a ½–½ split gives both apps Compact width. The height class is **always Regular** on iPad regardless of orientation or multitasking mode. The informal breakpoint for Regular vs. Compact horizontal on iPhone landscape is a portrait width of **≥ 414 points** — every Plus, Max, and Air model meets this threshold. Apple does not publish an official single-number breakpoint; size classes are assigned per device model.
 
-With iPadOS 16+ **Stage Manager** and resizable windows, apps can encounter arbitrary window sizes. The system still reports Compact or Regular based on the window's width using the same approximate thresholds (~680 pt for iPad). Always use size classes — never hard-code device idiom checks — for layout decisions.
+With iPadOS 16+ **Stage Manager** and resizable windows, apps can encounter arbitrary window sizes. The system still reports Compact or Regular based on the window's width using the same approximate thresholds (~680 pt for iPad). Always use size classes — never hard-code device idiom checks — for layout decisions. The table describes full-screen and standard multitasking configurations; in a resizable window, read the actual trait collection instead of inferring it from the device.
+
+### Resizable environments in iOS 27
+
+In iOS 27, once you rebuild with the iOS 27 SDK, iPhone apps are fully resizable in iPhone Mirroring on macOS 27, and an iPhone-only app running on iPad resizes like any iPad app (WWDC26 Platforms State of the Union). That breaks several assumptions:
+
+- **The idiom says nothing about available space.** An iPhone app on iPad or in iPhone Mirroring keeps the phone idiom while it resizes. Don't make layout decisions from `userInterfaceIdiom`; use size classes, or the size of the view itself.
+- **Interface orientation isn't a layout input.** In iOS 27, supported interface orientations are only a preference: in continuously resizable environments the system stops honoring them once the window is resized (discrete resizing with `UIRequiresFullScreen`, below, still honors them), and the reported orientation no longer tells you the window's shape (Apple notes that in iPhone Mirroring the app runs in portrait orientation regardless of the window's aspect ratio). Use size classes or the view's bounds.
+- **Don't use `UIScreen.main`** (deprecated in iOS 26). The screen can change when the app is mirrored or moved to an external display. Read scale from `traitCollection.displayScale` — UIKit re-runs `layoutSubviews()`, `updateProperties()`, and `draw(_:)` when a trait they read changes — and the screen from `view.window?.windowScene?.screen`. For the space a view has, use its own bounds; for the scene, use `windowScene.effectiveGeometry.coordinateSpace.bounds` (iOS 26+; `windowScene.coordinateSpace.bounds` on earlier systems) and observe changes with `windowScene(_:didUpdateEffectiveGeometry:)` (iOS 26+).
+
+```swift
+// ✅ Size from the view, scale from traits — both follow resizing and display changes
+override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let availableSpace = view.bounds.size          // not UIScreen.main.bounds
+    let scale = traitCollection.displayScale       // not UIScreen.main.scale
+    updateThumbnailSize(for: availableSpace, scale: scale)
+}
+```
+
+- **`UIRequiresFullScreen` no longer opts out of resizing** in resizable environments for apps built with the iOS 27 SDK (TN3192). It enables discrete resizing instead: each resize arrives as a move to a new `UIScreen` with updated bounds. Apple positions it for games; other apps should support continuous resizing.
+- **iPhone Duo.** On the foldable iPhone, standard layout depends on the SDK the app is built with, even if the app calls no new API. On the open inner display, an app built with an earlier SDK keeps a familiar size and aspect ratio; an iOS 27 SDK build extends to the left of the status bar area; an iOS 27.1 SDK build extends to the screen edge, and standard navigation and toolbar buttons can lay out vertically under the status bar (on the outer display and the inner display in landscape; inner portrait keeps horizontal bars) (Apple tech talk "Prepare your app for iPhone Duo"). Layout that follows the view's bounds and safe area adapts. For custom two-pane or hinge-aware layouts, iOS 27.1 adds `UIArrangementViewController`, `UIView.reservedRegions(kind:options:)`, and `UIHingeInteraction` — gate them with `#available(iOS 27.1, *)`, not `iOS 27`.
 
 ---
 
@@ -376,7 +428,6 @@ override func viewDidLoad() {
 override func viewDidLoad() {
     super.viewDidLoad()
     cardView.layer.borderWidth = 1
-    applyLayerColors()
 
     registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
         (self: Self, _) in
@@ -390,12 +441,15 @@ override func viewIsAppearing(_ animated: Bool) {
 }
 
 private func applyLayerColors() {
-    cardView.layer.borderColor = UIColor.separator.cgColor
-    cardView.layer.shadowColor = UIColor.label.cgColor
+    // Resolve against this view controller's traits explicitly. UIKit only guarantees
+    // `UITraitCollection.current` inside layout/draw callbacks and trait-change handlers —
+    // not in viewDidLoad or viewIsAppearing — so a bare `.cgColor` there can pick the wrong appearance.
+    cardView.layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+    cardView.layer.shadowColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
 }
 ```
 
-For views, the `layoutSubviews()` approach is equally valid — it fires whenever traits change because the system invalidates layout:
+For views, the `layoutSubviews()` approach is equally valid — it fires whenever traits change because the system invalidates layout, and UIKit sets the current trait collection before calling it, so a bare `.cgColor` is safe there:
 
 ```swift
 override func layoutSubviews() {
@@ -681,14 +735,16 @@ The iOS 17 trait system is a genuine leap: explicit trait registration eliminate
 
 ## Summary Checklist
 
-- [ ] `registerForTraitChanges` (iOS 17+) used instead of deprecated `traitCollectionDidChange`
+- [ ] `registerForTraitChanges` (iOS 17+) used instead of deprecated `traitCollectionDidChange`; below an iOS 17 deployment target it is gated with `#available` and `traitCollectionDidChange` is the fallback
 - [ ] Trait handler uses `self: Self` closure pattern (framework manages lifecycle, no `[weak self]` needed)
 - [ ] Initial state set in `viewIsAppearing` (handler is NOT called on registration)
+- [ ] No layout decisions from `userInterfaceIdiom`, interface orientation, or `UIScreen.main`; size from the view's bounds, scale from `traitCollection.displayScale` (iOS 27 resizable iPhone apps)
+- [ ] iOS 27.1 APIs (`UIArrangementViewController`, `reservedRegions(kind:options:)`, `UIHingeInteraction`) gated with `#available(iOS 27.1, *)`
 - [ ] Dynamic Type: `UIFont.preferredFont(forTextStyle:)` or `UIFontMetrics` for custom fonts
 - [ ] `adjustsFontForContentSizeCategory = true` set on labels/text views for live text-size changes
 - [ ] `numberOfLines = 0` set on labels to allow wrapping at larger text sizes
 - [ ] Dark mode: semantic colors (`.label`, `.systemBackground`) used — not hardcoded colors
-- [ ] `layer.borderColor` / `layer.shadowColor` (CGColor) re-resolved on trait changes
+- [ ] `layer.borderColor` / `layer.shadowColor` (CGColor) re-resolved on trait changes, using `resolvedColor(with: traitCollection)` outside layout/draw callbacks
 - [ ] Custom views set `isAccessibilityElement`, `accessibilityLabel`, `accessibilityTraits`
 - [ ] Complex list items use `UIAccessibilityCustomAction` for VoiceOver-accessible actions
 - [ ] Accessibility notifications posted: `.screenChanged`, `.layoutChanged`, `.announcement` as needed
