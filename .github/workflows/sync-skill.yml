@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sync-skill
@@ -17,6 +17,9 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # pushes the sync commit to main
     steps:
       - uses: actions/checkout@v7
 
@@ -25,6 +28,7 @@ jobs:
         with:
           repository: ivan-magda/uikit-expert-skill
           path: upstream
+          persist-credentials: false
 
       - name: Copy the skill
         run: |
